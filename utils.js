@@ -21,89 +21,81 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export function updateClientStatus(clientStatusLabel, startItem, stopItem, callback) {
-  try {
-    const subprocess = Gio.Subprocess.new(
-      ['/usr/bin/systemctl', 'is-active', 'openafs-client'],
-      Gio.SubprocessFlags.STDOUT_PIPE
-    );
+    try {
+        const proc = Gio.Subprocess.new(
+            ['/usr/bin/systemctl', 'is-active', 'openafs-client'],
+            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
+        );
 
-    subprocess.communicate_utf8_async(null, null, (proc, res) => {
-      try {
-        let [, stdout] = proc.communicate_utf8_finish(res);
-        let state = stdout.trim();
-
-        switch (state) {
-          case 'active':
-            // If running, also check cell name
+        proc.communicate_utf8_async(null, null, (subprocess, res) => {
             try {
-              const cellProc = Gio.Subprocess.new(
-                ['/usr/bin/fs', 'wscell'],
-                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
-              );
-              cellProc.communicate_utf8_async(null, null, (cellP, cellRes) => {
-                try {
-                  let [, cellOut,] = cellP.communicate_utf8_finish(cellRes);
-                  let match = cellOut.match(/This workstation belongs to cell '([^']*)'/);
-                  if (match && match[1]) {
-                    clientStatusLabel.text = _('Client: ') + match[1];
-                  } else {
-                    clientStatusLabel.text = _('Client: Unable to find cell.');
-                  }
-                } catch (e) {
-                  console.error(`[openafs] Failed to get cell: ${e.message}`);
-                  clientStatusLabel.text = _('Client: Running (cell: error)');
+                let [, stdout, stderr] = subprocess.communicate_utf8_finish(res);
+
+                let state = (stdout || '').trim();
+
+                switch (state) {
+
+                    case 'active':
+                        clientStatusLabel.text = _('Client: Running');
+                        startItem.setSensitive(false);
+                        stopItem.setSensitive(true);
+                        break;
+
+                    case 'activating':
+                        clientStatusLabel.text = _('Client: Starting...');
+                        startItem.setSensitive(false);
+                        stopItem.setSensitive(false);
+                        break;
+
+                    case 'deactivating':
+                        clientStatusLabel.text = _('Client: Stopping...');
+                        startItem.setSensitive(false);
+                        stopItem.setSensitive(false);
+                        break;
+
+                    case 'failed':
+                        clientStatusLabel.text = _('Client: Failed to Start');
+                        startItem.setSensitive(true);
+                        stopItem.setSensitive(false);
+
+                        Main.notify(
+                            _('OpenAFS Client'),
+                            _('Service failed to start. Check system logs for details.')
+                        );
+                        break;
+
+                    case 'inactive':
+                        clientStatusLabel.text = _('Client: Not Running');
+                        startItem.setSensitive(true);
+                        stopItem.setSensitive(false);
+                        break;
+
+                    default:
+                        // Unknown state but not a real execution error
+                        clientStatusLabel.text = _('Client: Not Running');
+                        startItem.setSensitive(true);
+                        stopItem.setSensitive(false);
+                        break;
                 }
-              });
+
+                if (callback)
+                    callback(state);
+
             } catch (e) {
-              console.error(`[openafs] Failed to run /usr/bin/fs wscell: ${e.message}`);
-              clientStatusLabel.text = _('Client: Running (cell: error)');
+                console.error(`[openafs] Failed to read service state: ${e.message}`);
+                clientStatusLabel.text = _('Client: Error');
+                if (callback)
+                    callback('error');
             }
-            startItem.setSensitive(false);
-            stopItem.setSensitive(true);
-            if (callback) callback(state);
-            break;
+        });
 
-          case 'activating':
-            clientStatusLabel.text = _('Client: Starting...');
-            startItem.setSensitive(false);
-            stopItem.setSensitive(false);  // Disable both during transition
-            if (callback) callback(state);
-            break;
-
-          case 'deactivating':
-            clientStatusLabel.text = _('Client: Stopping...');
-            startItem.setSensitive(false);
-            stopItem.setSensitive(false);  // Disable both during transition
-            if (callback) callback(state);
-            break;
-
-          case 'failed':
-            clientStatusLabel.text = _('Client: Error');
-            startItem.setSensitive(true);
-            stopItem.setSensitive(false);
-            if (callback) callback(state);
-            break;
-
-          default: // 'inactive' or unknown
-            clientStatusLabel.text = _('Client: Not Running');
-            startItem.setSensitive(true);
-            stopItem.setSensitive(false);
-            if (callback) callback(state);
-            break;
-        }
-      } catch (e) {
-        console.error(`[openafs] ${e.message}`);
+    } catch (e) {
+        console.error(`[openafs] Failed to execute systemctl: ${e.message}`);
         clientStatusLabel.text = _('Client: Error');
-        if (callback) callback('error');
-      }
-    });
-  } catch (e) {
-    console.error(`[openafs] Failed to run "/usr/bin/systemctl is-active openafs-client": ${e.message}`);
-    clientStatusLabel.text = _('Client: Error');
-    if (callback) callback('error');
-  }
+        if (callback)
+            callback('error');
+    }
 }
-
 export function updateTokenStatus(tokenStatusLabel) {
   try {
     const subprocess = Gio.Subprocess.new(['/usr/bin/tokens'], Gio.SubprocessFlags.STDOUT_PIPE);
